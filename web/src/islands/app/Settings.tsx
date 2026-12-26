@@ -15,6 +15,7 @@ import { Select } from "@app/components/Select";
 import { Warning } from "@app/components/Warning";
 import { Companion } from "@app/islands/app/Companion";
 import {
+  disable,
   enable,
   installed,
   isIOS,
@@ -166,10 +167,17 @@ function ThisBrowser() {
 function Devices() {
   const client = useQueryClient();
   const devices = useQuery({ queryKey: qk.devices, queryFn: getDevices });
-  const test = useMutation({ mutationFn: postNudges });
+  const test = useMutation({
+    mutationFn: postNudges,
+    // A send deletes any device whose push service says it is gone.
+    onSettled: () => client.invalidateQueries({ queryKey: qk.devices }),
+  });
   const mine = storedClientID();
+  const undelivered = test.isSuccess && test.data.outcome === "undelivered";
 
-  if (!devices.isSuccess || devices.data.devices.length === 0) return null;
+  if (!devices.isSuccess) return null;
+  // Kept on screen when a send has just emptied the list, or the reason vanishes with it.
+  if (devices.data.devices.length === 0 && !undelivered) return null;
 
   // Every device gets its own copy of every nudge, so a row that is not this browser and
   // is not a phone somebody recognises is a subscription that rotated out from under them
@@ -191,6 +199,7 @@ function Devices() {
           control={
             <button
               onClick={async () => {
+                if (d.client_id && d.client_id === mine) await disable();
                 await deleteDevicesById(d.id);
                 await client.invalidateQueries({ queryKey: qk.devices });
               }}
@@ -235,13 +244,14 @@ function Devices() {
             </Note>
           </div>
         )}
-        {test.isSuccess && test.data.outcome === "undelivered" && (
+        {undelivered && (
           <div className="pt-2">
             {/* A different problem entirely, and it used to share the sentence above. One
                 is an empty list; this is a device that did not take it. */}
             <Warning>
-              A reminder was picked, but none of your devices took it. Try
-              forgetting the device and turning nudges on again.
+              A reminder was picked, but none of your devices took it. Open btw
+              on the device and register it again — if it is still listed here,
+              forget it first.
             </Warning>
           </div>
         )}

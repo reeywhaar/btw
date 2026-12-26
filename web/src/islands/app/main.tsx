@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import "@app/main.css";
 import { App } from "@app/islands/app/App";
+import { qk } from "@app/api/keys";
 import { answerClientIdRequests, refresh } from "@app/push";
 
 const client = new QueryClient({
@@ -20,7 +21,7 @@ const client = new QueryClient({
 // Re-register whatever subscription this browser holds, on every load. Browsers rotate an
 // endpoint without asking, and this is what stops that ending in somebody quietly never
 // being nudged again.
-void refresh();
+void refresh().then(() => client.invalidateQueries({ queryKey: qk.devices }));
 
 // The worker asks who this browser is when it re-subscribes on its own. Nothing else
 // listens, and without an answer that re-subscription lands as a second device.

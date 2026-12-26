@@ -161,6 +161,18 @@ find at a stable address.
   rotate an endpoint without asking, and the alternative ending is somebody quietly never being
   nudged again.
 
+  **A dead subscription has to be unsubscribed, not subscribed over.** `subscribe()` returns the
+  subscription a browser already holds without asking the push service whether it still works. So
+  after a `410` had deleted the row, both the button and the load registered the same dead
+  endpoint again: the device was listed until the next send, then vanished. The button now always
+  drops the held subscription first, and a load does the same when this browser's client id is
+  missing from the device list.
+
+  **Forgetting the browser you are holding unsubscribes it**, so the next load has nothing to
+  register. Forgetting a device from *another* browser only deletes its row: the server keeps no
+  record that it was deliberate, so that device registers itself again the next time btw is
+  opened on it.
+
 A push that cannot be parsed still shows something. The subscription was granted under
 `userVisibleOnly`, and a browser that catches us showing nothing may revoke it.
 

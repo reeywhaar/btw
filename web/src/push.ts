@@ -6,7 +6,7 @@
 // also rules out a browser that would work if it were installed, and it will keep being
 // right on whatever ships next without anybody editing a regex.
 
-import { postDevices } from "@app/api/actions/devices";
+import { getDevices, postDevices } from "@app/api/actions/devices";
 import { getPushKey } from "@app/api/actions/push";
 
 export type PushState =
@@ -181,6 +181,26 @@ export function answerClientIdRequests(): void {
 }
 
 /**
+ * Replaces whatever subscription this browser holds with a new one.
+ *
+ * subscribe() on its own hands back the held subscription without asking the push service,
+ * so one the service has already answered 410 for would be registered again, forever.
+ */
+async function renew(
+  registration: ServiceWorkerRegistration,
+): Promise<PushSubscription> {
+  const { key } = await getPushKey();
+  const held = await registration.pushManager.getSubscription();
+  await held?.unsubscribe();
+  return registration.pushManager.subscribe({
+    // Required by every browser: a push that shows nothing is a silent channel, and
+    // browsers will not hand one out.
+    userVisibleOnly: true,
+    applicationServerKey: base64UrlToBytes(key),
+  });
+}
+
+/**
  * Asks for permission and subscribes. Must be called from a user gesture — on iOS
  * strictly, and it is good manners everywhere.
  */
@@ -191,16 +211,19 @@ export async function enable(): Promise<PushState> {
   if (permission !== "granted")
     return permission === "denied" ? "denied" : "off";
 
-  const registration = await registerWorker();
-  const { key } = await getPushKey();
-  const subscription = await registration.pushManager.subscribe({
-    // Required by every browser: a push that shows nothing is a silent channel, and
-    // browsers will not hand one out.
-    userVisibleOnly: true,
-    applicationServerKey: base64UrlToBytes(key),
-  });
-  await send(subscription);
+  await send(await renew(await registerWorker()));
   return "ready";
+}
+
+/**
+ * Gives up this browser's subscription. Without this a forgotten device came back on its
+ * next load, since refresh() registers whatever is still held.
+ */
+export async function disable(): Promise<void> {
+  if (!pushSupported()) return;
+  const registration = await registerWorker();
+  const held = await registration.pushManager.getSubscription();
+  await held?.unsubscribe();
 }
 
 /**
@@ -211,13 +234,22 @@ export async function enable(): Promise<PushState> {
  * uneven — so the reliable way to keep a device alive is to look every time the app is
  * opened, which costs one request and repairs the case that otherwise ends in somebody
  * quietly never being nudged again.
+ *
+ * A browser that has registered before and is missing from the list was dropped by the
+ * server, which it does when the push service answers 410. Sending the same subscription
+ * again would list a device that can never receive, so that one is renewed instead.
  */
 export async function refresh(): Promise<void> {
   if (!pushSupported() || Notification.permission !== "granted") return;
   try {
     const registration = await registerWorker();
     const subscription = await registration.pushManager.getSubscription();
-    if (subscription) await send(subscription);
+    if (!subscription) return;
+
+    const mine = storedClientID();
+    const { devices } = await getDevices();
+    const dropped = mine !== "" && !devices.some((d) => d.client_id === mine);
+    await send(dropped ? await renew(registration) : subscription);
   } catch {
     // Never fatal. A browser that refuses to re-register is a browser that will stop
     // receiving nudges, which the interface already says when the device list is empty.
